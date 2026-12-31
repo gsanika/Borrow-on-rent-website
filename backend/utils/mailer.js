@@ -57,7 +57,7 @@ async function sendWelcomeEmail({ name, email }) {
           <h1 style="color:#16a34a;margin:8px 0 0;">Welcome to BorrowLocal!</h1>
         </div>
         <div style="background:white;padding:24px;border-radius:10px;border:1px solid #e5e7eb;">
-          <p style="font-size:16px;color:#374151;margin:0 0 12px;">Hi <strong>${name}</strong>,</p>
+          <p style="font-size:16px;color:#374151;margin:0 0 12px;">Hi <strong>${String(name).replace(/[<>&]/g, '')}</strong>,</p>
           <p style="font-size:15px;color:#4b5563;margin:0 0 12px;">
             Your account has been created successfully. You're now part of a community that believes in sharing and sustainability. 🤝
           </p>

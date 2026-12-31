@@ -6,6 +6,8 @@ const User = require('../models/User');
 const { protect } = require('../middleware/auth');
 const sendMail = require('../utils/mailer');
 
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
 // Helper: parse date safely from any format
 const parseDate = (dateStr) => {
   if (!dateStr) return null;
@@ -60,9 +62,9 @@ router.post('/', protect, async (req, res) => {
     sendMail({
       to: item.owner.email,
       subject: `New borrow request for "${item.title}"`,
-      html: `<p>Hi ${item.owner.name},</p>
-             <p><b>${req.user.name}</b> wants to borrow your item <b>${item.title}</b>.</p>
-             <p>Message: ${message || 'No message'}</p>
+      html: `<p>Hi ${escapeHtml(item.owner.name)},</p>
+             <p><b>${escapeHtml(req.user.name)}</b> wants to borrow your item <b>${escapeHtml(item.title)}</b>.</p>
+             <p>Message: ${escapeHtml(message || 'No message')}</p>
              <p>Dates: ${parsedStart.toDateString()} → ${parsedEnd.toDateString()}</p>
              <p>Login to approve or reject the request.</p>`
     }).catch(e => console.error('Email failed (non-blocking):', e.message));
@@ -125,18 +127,30 @@ router.put('/:id/status', protect, async (req, res) => {
     if (isOwner && !['approved', 'rejected'].includes(status))
       return res.status(403).json({ message: 'Owner can only approve or reject here' });
 
+    if (request.status !== 'pending')
+      return res.status(400).json({ message: 'Only pending requests can be changed' });
+    if (!request.item)
+      return res.status(400).json({ message: 'This item no longer exists' });
+
+    // Claim the item atomically so it can't be lent to two people
+    if (status === 'approved') {
+      const claimed = await Item.findOneAndUpdate(
+        { _id: request.item._id, status: 'available' }, { status: 'borrowed' }
+      );
+      if (!claimed) return res.status(400).json({ message: 'Item is not available' });
+    }
+
     request.status = status;
     await request.save();
 
     if (status === 'approved') {
-      await Item.findByIdAndUpdate(request.item._id, { status: 'borrowed' });
       await User.findByIdAndUpdate(request.owner._id, { $inc: { itemsLent: 1 } });
 
       sendMail({
         to: request.requester.email,
         subject: `Your request for "${request.item.title}" was approved! ✅`,
-        html: `<p>Hi ${request.requester.name},</p>
-               <p>Great news! <b>${request.owner.name}</b> approved your request to borrow <b>${request.item.title}</b>.</p>
+        html: `<p>Hi ${escapeHtml(request.requester.name)},</p>
+               <p>Great news! <b>${escapeHtml(request.owner.name)}</b> approved your request to borrow <b>${escapeHtml(request.item.title)}</b>.</p>
                <p>When done, go to your dashboard and click <b>"Request Return"</b>.</p>`
       }).catch(e => console.error('Email failed (non-blocking):', e.message));
     }
@@ -145,8 +159,8 @@ router.put('/:id/status', protect, async (req, res) => {
       sendMail({
         to: request.requester.email,
         subject: `Your request for "${request.item.title}" was declined`,
-        html: `<p>Hi ${request.requester.name},</p>
-               <p>Unfortunately, ${request.owner.name} could not approve your request for <b>${request.item.title}</b>.</p>`
+        html: `<p>Hi ${escapeHtml(request.requester.name)},</p>
+               <p>Unfortunately, ${escapeHtml(request.owner.name)} could not approve your request for <b>${escapeHtml(request.item.title)}</b>.</p>`
       }).catch(e => console.error('Email failed (non-blocking):', e.message));
     }
 
@@ -178,8 +192,8 @@ router.put('/:id/request-return', protect, async (req, res) => {
     sendMail({
       to: request.owner.email,
       subject: `${request.requester.name} wants to return "${request.item.title}"`,
-      html: `<p>Hi ${request.owner.name},</p>
-             <p><b>${request.requester.name}</b> has initiated the return of <b>${request.item.title}</b>.</p>
+      html: `<p>Hi ${escapeHtml(request.owner.name)},</p>
+             <p><b>${escapeHtml(request.requester.name)}</b> has initiated the return of <b>${escapeHtml(request.item.title)}</b>.</p>
              <p>Please inspect the product and confirm the return on your dashboard.</p>`
     }).catch(e => console.error('Email failed (non-blocking):', e.message));
 
@@ -208,14 +222,14 @@ router.put('/:id/confirm-return', protect, async (req, res) => {
     request.returnConfirmedAt = new Date();
     await request.save();
 
-    await Item.findByIdAndUpdate(request.item._id, { status: 'available' });
+    await Item.findByIdAndUpdate(request.item._id, { status: 'available', $inc: { totalBorrows: 1 } });
     await User.findByIdAndUpdate(request.requester._id, { $inc: { itemsBorrowed: 1 } });
 
     sendMail({
       to: request.requester.email,
       subject: `Return confirmed for "${request.item.title}" ✅`,
-      html: `<p>Hi ${request.requester.name},</p>
-             <p><b>${request.owner.name}</b> confirmed the return of <b>${request.item.title}</b>.</p>
+      html: `<p>Hi ${escapeHtml(request.requester.name)},</p>
+             <p><b>${escapeHtml(request.owner.name)}</b> confirmed the return of <b>${escapeHtml(request.item.title)}</b>.</p>
              <p>Please <b>rate the product</b> on your dashboard!</p>`
     }).catch(e => console.error('Email failed (non-blocking):', e.message));
 
@@ -229,8 +243,9 @@ router.put('/:id/confirm-return', protect, async (req, res) => {
 // ─── RATE ─────────────────────────────────────────────────────────────────────
 router.put('/:id/rate', protect, async (req, res) => {
   try {
-    const { rating, review } = req.body;
-    if (!rating || rating < 1 || rating > 5)
+    const { review } = req.body;
+    const rating = Number(req.body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5)
       return res.status(400).json({ message: 'Rating must be between 1 and 5' });
 
     const request = await BorrowRequest.findById(req.params.id)

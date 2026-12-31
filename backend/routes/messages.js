@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const Message = require('../models/Message');
+const User = require('../models/User');
 const { protect } = require('../middleware/auth');
 
 // Get conversations list
@@ -12,6 +14,7 @@ router.get('/conversations', protect, async (req, res) => {
 
     const conversations = {};
     messages.forEach(msg => {
+      if (!msg.sender || !msg.receiver) return; // account deleted
       const otherId = msg.sender._id.toString() === req.user._id.toString()
         ? msg.receiver._id.toString() : msg.sender._id.toString();
       if (!conversations[otherId] || new Date(msg.createdAt) > new Date(conversations[otherId].lastMessage.createdAt)) {
@@ -37,7 +40,11 @@ router.get('/conversations', protect, async (req, res) => {
 // Get messages in a conversation
 router.get('/:conversationId', protect, async (req, res) => {
   try {
-    const messages = await Message.find({ conversationId: req.params.conversationId })
+    // Only the two participants may read a conversation
+    const messages = await Message.find({
+      conversationId: req.params.conversationId,
+      $or: [{ sender: req.user._id }, { receiver: req.user._id }]
+    })
       .populate('sender', 'name avatar')
       .sort({ createdAt: 1 });
 
@@ -56,12 +63,19 @@ router.get('/:conversationId', protect, async (req, res) => {
 router.post('/', protect, async (req, res) => {
   try {
     const { receiverId, message, itemId } = req.body;
+    if (typeof message !== 'string' || !message.trim())
+      return res.status(400).json({ message: 'Message cannot be empty' });
+    if (!mongoose.isValidObjectId(receiverId) || String(receiverId) === req.user._id.toString()
+        || !(await User.exists({ _id: receiverId })))
+      return res.status(400).json({ message: 'Invalid recipient' });
+
     const ids = [req.user._id.toString(), receiverId].sort();
     const conversationId = `${ids[0]}_${ids[1]}`;
 
     const msg = await Message.create({
       conversationId, sender: req.user._id,
-      receiver: receiverId, message, item: itemId || null
+      receiver: receiverId, message: message.trim(),
+      item: mongoose.isValidObjectId(itemId) ? itemId : null
     });
 
     const populated = await msg.populate([

@@ -1,8 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-
-// Resolve backend base URL for serving uploaded images
-const BACKEND_BASE = (process.env.REACT_APP_API_URL && process.env.REACT_APP_API_URL.replace(/\/api\/?$/, '')) || 'https://borrow-on-rent-website.onrender.com';
+import { resolveUrl } from '../../utils/config';
 
 const categoryEmoji = {
   Tools: '🔧', Books: '📚', Electronics: '💻', Sports: '⚽',
@@ -14,13 +12,6 @@ const statusColor = {
   borrowed: 'bg-orange-100 text-orange-700',
   unavailable: 'bg-gray-100 text-gray-500'
 };
-
-function resolveUrl(path) {
-  if (!path) return null;
-  if (/^https?:\/\//i.test(path)) return path; // already absolute
-  // ensure path starts with a slash
-  return `${BACKEND_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
-}
 
 export default function ItemCard({ item }) {
   const stars = Math.round(item.owner?.rating || 0);

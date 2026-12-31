@@ -4,6 +4,7 @@ const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const Item = require('../models/Item');
+const BorrowRequest = require('../models/BorrowRequest');
 const { protect } = require('../middleware/auth');
 
 // ─── Cloudinary Config ────────────────────────────────────────────────────────
@@ -20,7 +21,7 @@ const storage = new CloudinaryStorage({
       folder: 'borrow-app',
       allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
       transformation: [{ width: 800, height: 600, crop: 'limit' }],
-      public_id: `${Date.now()}-${file.originalname.split('.')[0]}`
+      public_id: `${Date.now()}-${file.originalname.split('.')[0].replace(/[^a-z0-9_-]+/gi, '_')}`
     };
   }
 });
@@ -51,10 +52,10 @@ router.get('/', async (req, res) => {
     if (status) query.status = status;
 
     if (lat && lng) {
+      // $geoWithin (unlike $near) works with countDocuments and $text
       query.location = {
-        $near: {
-          $geometry: { type: 'Point', coordinates: [parseFloat(lng), parseFloat(lat)] },
-          $maxDistance: parseFloat(radius) * 1000
+        $geoWithin: {
+          $centerSphere: [[parseFloat(lng), parseFloat(lat)], parseFloat(radius) / 6378.1]
         }
       };
     }
@@ -62,7 +63,7 @@ router.get('/', async (req, res) => {
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const total = await Item.countDocuments(query);
     const items = await Item.find(query)
-      .populate('owner', 'name avatar rating neighborhood phone')
+      .populate('owner', 'name avatar rating neighborhood')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(parseInt(limit));
@@ -78,7 +79,7 @@ router.get('/:id', async (req, res) => {
   try {
     const item = await Item.findByIdAndUpdate(
       req.params.id, { $inc: { views: 1 } }, { new: true }
-    ).populate('owner', 'name avatar rating ratingCount neighborhood phone bio');
+    ).populate('owner', 'name avatar rating ratingCount neighborhood bio');
     if (!item) return res.status(404).json({ message: 'Item not found' });
     res.json(item);
   } catch (err) {
@@ -117,7 +118,7 @@ router.post('/', protect, upload.array('images', 5), async (req, res) => {
     res.status(201).json(populated);
   } catch (err) {
     console.error('❌ Create item error:', err.message);
-    res.status(500).json({ message: err.message });
+    res.status(err.name === 'ValidationError' ? 400 : 500).json({ message: err.message });
   }
 });
 
@@ -129,7 +130,14 @@ router.put('/:id', protect, async (req, res) => {
     if (item.owner.toString() !== req.user._id.toString())
       return res.status(403).json({ message: 'Not authorized' });
 
-    const updated = await Item.findByIdAndUpdate(req.params.id, req.body, { new: true })
+    // Only these fields are editable; owner, ratings and counters are not
+    const updates = {};
+    ['title', 'description', 'category', 'condition', 'borrowDuration', 'neighborhood', 'tags']
+      .forEach(k => { if (req.body[k] !== undefined) updates[k] = req.body[k]; });
+    if (['available', 'unavailable'].includes(req.body.status) && item.status !== 'borrowed')
+      updates.status = req.body.status;
+
+    const updated = await Item.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true })
       .populate('owner', 'name avatar rating neighborhood');
     res.json(updated);
   } catch (err) {
@@ -144,6 +152,11 @@ router.delete('/:id', protect, async (req, res) => {
     if (!item) return res.status(404).json({ message: 'Item not found' });
     if (item.owner.toString() !== req.user._id.toString())
       return res.status(403).json({ message: 'Not authorized' });
+
+    if (item.status === 'borrowed')
+      return res.status(400).json({ message: 'Item is currently borrowed. Confirm its return first.' });
+
+    await BorrowRequest.updateMany({ item: item._id, status: 'pending' }, { status: 'cancelled' });
 
     // Delete each image from Cloudinary
     if (item.images && item.images.length > 0) {

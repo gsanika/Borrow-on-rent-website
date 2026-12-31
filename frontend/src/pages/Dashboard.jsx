@@ -1,20 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import API from '../utils/api';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
+import { resolveUrl } from '../utils/config';
 
 const tabs = ['My Items', 'My Requests', 'Incoming Requests'];
 
-function RatingModal({ request, currentUserId, onClose, onRated }) {
+function RatingModal({ request, target, onClose, onRated }) {
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
   const [review, setReview] = useState('');
   const [submitting, setSubmitting] = useState(false);
-
-  const isOwner = request.owner?._id === currentUserId || request.owner === currentUserId;
-  const targetName = isOwner ? request.requester?.name : request.owner?.name;
 
   const handleSubmit = async () => {
     if (rating === 0) return toast.error('Please select a star rating');
@@ -22,7 +20,7 @@ function RatingModal({ request, currentUserId, onClose, onRated }) {
     try {
       await API.put(`/requests/${request._id}/rate`, { rating, review });
       toast.success('Rating submitted! ⭐');
-      onRated(request._id);
+      onRated();
       onClose();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to submit rating');
@@ -37,7 +35,7 @@ function RatingModal({ request, currentUserId, onClose, onRated }) {
         <div className="text-center mb-5">
           <div className="text-4xl mb-2">⭐</div>
           <h2 className="text-xl font-bold text-gray-900">Rate your experience</h2>
-          <p className="text-gray-500 text-sm mt-1">How was it with <span className="font-medium text-gray-700">{targetName}</span>?</p>
+          <p className="text-gray-500 text-sm mt-1">How was it with <span className="font-medium text-gray-700">{target}</span>?</p>
         </div>
 
         <div className="flex justify-center gap-2 mb-5">
@@ -82,30 +80,31 @@ export default function Dashboard() {
   const [incoming, setIncoming] = useState([]);
   const [loading, setLoading] = useState(true);
   const [ratingModal, setRatingModal] = useState(null);
-  const [ratedIds, setRatedIds] = useState(new Set());
 
-  useEffect(() => {
-    Promise.all([
-      API.get('/items/user/my'),
-      API.get('/requests/my'),
-      API.get('/requests/incoming')
-    ]).then(([items, reqs, inc]) => {
-      setMyItems(items.data);
-      setMyRequests(reqs.data);
-      setIncoming(inc.data);
-    }).catch(console.error).finally(() => setLoading(false));
-  }, []);
+  const load = useCallback(() => Promise.all([
+    API.get('/items/user/my'),
+    API.get('/requests/my'),
+    API.get('/requests/incoming')
+  ]).then(([items, reqs, inc]) => {
+    setMyItems(items.data);
+    setMyRequests(reqs.data);
+    setIncoming(inc.data);
+  }).catch(() => toast.error('Could not load dashboard'))
+    .finally(() => setLoading(false)), []);
 
-  const updateRequestStatus = async (id, status) => {
+  useEffect(() => { load(); }, [load]);
+
+  // Run a request action, then reload so items and requests stay in sync
+  const requestAction = async (id, path, body, success) => {
     try {
-      const res = await API.put(`/requests/${id}/status`, { status });
-      setIncoming(prev => prev.map(r => r._id === id ? res.data : r));
-      setMyRequests(prev => prev.map(r => r._id === id ? res.data : r));
-      toast.success(`Request ${status}!`);
+      await API.put(`/requests/${id}/${path}`, body);
+      toast.success(success);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Action failed');
     }
+    load();
   };
+  const updateRequestStatus = (id, status) => requestAction(id, 'status', { status }, `Request ${status}!`);
 
   const deleteItem = async (id) => {
     if (!window.confirm('Delete this item?')) return;
@@ -114,26 +113,17 @@ export default function Dashboard() {
       setMyItems(prev => prev.filter(i => i._id !== id));
       toast.success('Item deleted');
     } catch (err) {
-      toast.error('Failed to delete');
+      toast.error(err.response?.data?.message || 'Failed to delete');
     }
   };
 
-  const handleRated = (requestId) => setRatedIds(prev => new Set([...prev, requestId]));
-
-  const canRate = (req) => {
-    if (ratedIds.has(req._id)) return false;
-    if (req.status !== 'returned') return false;
-    const isOwner = req.owner?._id === user?._id || req.owner === user?._id;
-    const isRequester = req.requester?._id === user?._id || req.requester === user?._id;
-    if (isOwner && req.borrowerRating) return false;
-    if (isRequester && req.ownerRating) return false;
-    return true;
-  };
+  const returned = (req) => ['return_confirmed', 'completed'].includes(req.status);
 
   const statusBadge = (status) => {
     const map = { pending:'bg-yellow-100 text-yellow-700', approved:'bg-green-100 text-green-700',
-      rejected:'bg-red-100 text-red-700', returned:'bg-blue-100 text-blue-700', cancelled:'bg-gray-100 text-gray-500' };
-    return <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${map[status]}`}>{status}</span>;
+      rejected:'bg-red-100 text-red-700', return_requested:'bg-blue-100 text-blue-700', return_confirmed:'bg-blue-100 text-blue-700',
+      completed:'bg-green-100 text-green-700', cancelled:'bg-gray-100 text-gray-500' };
+    return <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${map[status]}`}>{status.replace('_', ' ')}</span>;
   };
 
   if (loading) return <div className="flex justify-center py-20"><div className="animate-spin text-4xl">⏳</div></div>;
@@ -190,7 +180,7 @@ export default function Dashboard() {
           ) : myItems.map(item => (
             <div key={item._id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex items-center gap-4">
               <div className="w-16 h-16 rounded-xl bg-gray-100 flex-shrink-0 overflow-hidden">
-                {item.images?.[0] ? <img src={item.images[0]} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-2xl">📦</div>}
+                {item.images?.[0] ? <img src={resolveUrl(item.images[0])} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-2xl">📦</div>}
               </div>
               <div className="flex-1 min-w-0">
                 <p className="font-semibold text-gray-900 truncate">{item.title}</p>
@@ -221,7 +211,7 @@ export default function Dashboard() {
             <div key={req._id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
               <div className="flex items-center gap-3 mb-2">
                 <div className="w-12 h-12 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0">
-                  {req.item?.images?.[0] ? <img src={req.item.images[0]} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xl">📦</div>}
+                  {req.item?.images?.[0] ? <img src={resolveUrl(req.item.images[0])} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xl">📦</div>}
                 </div>
                 <div className="flex-1">
                   <p className="font-semibold text-gray-900">{req.item?.title}</p>
@@ -237,13 +227,22 @@ export default function Dashboard() {
                     Cancel Request
                   </button>
                 )}
-                {canRate(req) && (
-                  <button onClick={() => setRatingModal(req)}
-                    className="text-xs px-4 py-1.5 rounded-lg bg-yellow-50 border border-yellow-200 text-yellow-700 hover:bg-yellow-100 font-medium transition-colors">
-                    ⭐ Rate Experience
+                {req.status === 'approved' && (
+                  <button onClick={() => requestAction(req._id, 'request-return', {}, 'Return requested!')}
+                    className="text-xs px-4 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 font-medium transition-colors">
+                    📦 Request Return
                   </button>
                 )}
-                {req.status === 'returned' && !canRate(req) && (
+                {req.status === 'return_requested' && (
+                  <span className="text-xs text-gray-400 py-1.5">⏳ Waiting for owner to confirm</span>
+                )}
+                {returned(req) && !req.itemRating && (
+                  <button onClick={() => setRatingModal({ request: req, target: req.item?.title })}
+                    className="text-xs px-4 py-1.5 rounded-lg bg-yellow-50 border border-yellow-200 text-yellow-700 hover:bg-yellow-100 font-medium transition-colors">
+                    ⭐ Rate Item
+                  </button>
+                )}
+                {returned(req) && req.itemRating && (
                   <span className="text-xs text-gray-400 py-1.5">✅ Rated</span>
                 )}
               </div>
@@ -283,15 +282,21 @@ export default function Dashboard() {
                   </>
                 )}
                 {req.status === 'approved' && (
-                  <button onClick={() => updateRequestStatus(req._id, 'returned')} className="w-full py-2 text-sm rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors">📦 Mark as Returned</button>
+                  <span className="text-xs text-gray-400 py-1.5">Currently borrowed</span>
                 )}
-                {canRate(req) && (
-                  <button onClick={() => setRatingModal(req)}
+                {req.status === 'return_requested' && (
+                  <button onClick={() => requestAction(req._id, 'confirm-return', {}, 'Return confirmed!')}
+                    className="w-full py-2 text-sm rounded-xl bg-green-600 hover:bg-green-700 text-white font-medium transition-colors">
+                    📦 Confirm Return
+                  </button>
+                )}
+                {returned(req) && !req.borrowerRating && (
+                  <button onClick={() => setRatingModal({ request: req, target: req.requester?.name })}
                     className="w-full py-2 text-sm rounded-xl bg-yellow-50 border border-yellow-200 text-yellow-700 hover:bg-yellow-100 font-medium transition-colors">
                     ⭐ Rate Borrower
                   </button>
                 )}
-                {req.status === 'returned' && !canRate(req) && (
+                {returned(req) && req.borrowerRating && (
                   <span className="text-xs text-gray-400 py-1.5">✅ Rated</span>
                 )}
               </div>
@@ -302,10 +307,9 @@ export default function Dashboard() {
 
       {ratingModal && (
         <RatingModal
-          request={ratingModal}
-          currentUserId={user?._id}
+          {...ratingModal}
           onClose={() => setRatingModal(null)}
-          onRated={handleRated}
+          onRated={load}
         />
       )}
     </div>

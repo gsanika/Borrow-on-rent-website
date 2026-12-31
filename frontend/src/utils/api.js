@@ -1,11 +1,7 @@
 import axios from 'axios';
+import { API_URL } from './config';
 
-// Use environment variable or fallback to direct URL for production
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'https://borrow-on-rent-website.onrender.com/api';
-
-console.log('🔧 API Base URL:', API_BASE_URL);
-
-const API = axios.create({ baseURL: API_BASE_URL });
+const API = axios.create({ baseURL: API_URL });
 
 const getToken = () => localStorage.getItem('token') || sessionStorage.getItem('token');
 const getStorage = () => localStorage.getItem('token') ? localStorage : sessionStorage;
@@ -14,7 +10,6 @@ const getStorage = () => localStorage.getItem('token') ? localStorage : sessionS
 API.interceptors.request.use((config) => {
   const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
-  console.log('📍 Requesting:', config.baseURL + config.url);
   return config;
 });
 

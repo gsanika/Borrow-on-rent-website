@@ -3,15 +3,8 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import API from '../utils/api';
 import toast from 'react-hot-toast';
-const IMAGE_BASE_URL = 'https://borrow-on-rent-website.onrender.com/';
-
-const resolveUrl = (url) => {
-  if (!url) return null;
-  if (/^https?:\/\//i.test(url) || url.startsWith('//')) return url;
-  const base = IMAGE_BASE_URL.replace(/\/$/, '');
-  return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
-};
-
+import { format } from 'date-fns';
+import { resolveUrl } from '../utils/config';
 export default function ItemDetail() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -169,7 +162,7 @@ export default function ItemDetail() {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
                 <input type="date" value={requestForm.startDate} onChange={e => setRequestForm({...requestForm, startDate: e.target.value})}
-                  className="input-field" required min={new Date().toISOString().split('T')[0]} />
+                  className="input-field" required min={format(new Date(), 'yyyy-MM-dd')} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">End Date</label>

@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const http = require('http');
+const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 require('dotenv').config();
 
@@ -34,16 +35,8 @@ app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 
 // ─── Socket.io ────────────────────────────────────────────────────────────────
-const io = new Server(server, {
-  cors: {
-    origin: [
-      'https://borrow-on-rent-website-zdma.vercel.app',
-      'https://borrow-on-rent-website-zdma-git-main-stud2000s-projects.vercel.app'
-    ],
-    methods: ['GET', 'POST'],
-    credentials: true
-  }
-});
+// Same origin policy as the REST API (auth is by bearer token, not cookies)
+const io = new Server(server, { cors: corsOptions });
 
 app.use(express.json());
 
@@ -86,21 +79,17 @@ app.use((err, req, res, next) => {
 });
 
 // ─── Socket events ────────────────────────────────────────────────────────────
-const onlineUsers = new Map();
-io.on('connection', (socket) => {
-  socket.on('join', (userId) => {
-    onlineUsers.set(userId, socket.id);
-    socket.join(userId);
-  });
-  socket.on('sendMessage', ({ to, from, message, conversationId }) => {
-    io.to(to).emit('receiveMessage', { from, message, conversationId, createdAt: new Date() });
-  });
-  socket.on('disconnect', () => {
-    onlineUsers.forEach((id, userId) => {
-      if (id === socket.id) onlineUsers.delete(userId);
-    });
-  });
+// Each socket must present a valid JWT; it only joins its own user's room
+io.use((socket, next) => {
+  try {
+    const { id } = jwt.verify(socket.handshake.auth?.token, process.env.JWT_SECRET);
+    socket.userId = id;
+    next();
+  } catch {
+    next(new Error('Unauthorized'));
+  }
 });
+io.on('connection', (socket) => socket.join(socket.userId));
 app.set('io', io);
 
 // ─── Start ────────────────────────────────────────────────────────────────────

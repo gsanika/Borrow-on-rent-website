@@ -4,8 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import API from '../utils/api';
 import io from 'socket.io-client';
 import toast from 'react-hot-toast';
-
-let socket;
+import { SERVER_URL } from '../utils/config';
 
 export default function Messages() {
   const { user } = useAuth();
@@ -20,14 +19,17 @@ export default function Messages() {
   const targetUserId = searchParams.get('userId');
   const itemId = searchParams.get('itemId');
 
+  // Which chat is open, readable from the socket handler
+  const activeUserRef = useRef(null);
+  activeUserRef.current = activeConv?.otherUser?._id;
+
   useEffect(() => {
-  socket = io('https://borrow-on-rent-website.onrender.com', {
-  transports: ['websocket', 'polling'],
-  withCredentials: true
-});
-    socket.emit('join', user._id);
+    const socket = io(SERVER_URL, {
+      auth: { token: localStorage.getItem('token') || sessionStorage.getItem('token') }
+    });
     socket.on('receiveMessage', (msg) => {
-      setMessages(prev => [...prev, msg]);
+      if (msg.sender?._id === activeUserRef.current) setMessages(prev => [...prev, msg]);
+      API.get('/messages/conversations').then(r => setConversations(r.data)).catch(() => {});
     });
     return () => socket.disconnect();
   }, [user._id]);
@@ -38,7 +40,12 @@ export default function Messages() {
       if (targetUserId) {
         const existing = res.data.find(c => c.otherUser._id === targetUserId);
         if (existing) setActiveConv(existing);
-        else setActiveConv({ otherUser: { _id: targetUserId }, conversationId: null, isNew: true });
+        else {
+          setActiveConv({ otherUser: { _id: targetUserId }, conversationId: null, isNew: true });
+          API.get(`/users/${targetUserId}`).then(r => setActiveConv(prev =>
+            prev?.otherUser._id === targetUserId ? { ...prev, otherUser: r.data.user } : prev
+          )).catch(() => {});
+        }
       }
     }).finally(() => setLoading(false));
   }, [targetUserId]);
@@ -49,7 +56,7 @@ export default function Messages() {
     } else if (activeConv?.isNew) {
       setMessages([]);
     }
-  }, [activeConv]);
+  }, [activeConv?.conversationId, activeConv?.isNew]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

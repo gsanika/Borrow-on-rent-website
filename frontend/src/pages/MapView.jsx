@@ -55,7 +55,7 @@ export default function MapView() {
                       <p className="font-semibold">{item.title}</p>
                       <p className="text-gray-500">{item.category}</p>
                       <p className={`font-medium mt-1 ${item.status === 'available' ? 'text-green-600' : 'text-orange-500'}`}>{item.status}</p>
-                      <a href={`/items/${item._id}`} className="text-blue-600 hover:underline block mt-1">View details →</a>
+                      <Link to={`/items/${item._id}`} className="text-blue-600 hover:underline block mt-1">View details →</Link>
                     </div>
                   </Popup>
                 </Marker>

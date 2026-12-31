@@ -10,7 +10,7 @@ A full-stack community sharing app where neighbors can lend and borrow items ins
 - 💬 **Real-time Chat** — Socket.IO powered messaging between neighbors
 - 🗺️ **Map View** — See available items near you on an interactive map
 - 👤 **User Profiles** — Ratings, reviews, borrow history
-- 🔐 **Phone + Password Auth** — JWT-based secure authentication
+- 🔐 **Email + Password Auth** — JWT-based secure authentication
 
 ---
 
@@ -28,7 +28,7 @@ A full-stack community sharing app where neighbors can lend and borrow items ins
 cd backend
 npm install
 cp .env.example .env
-# Edit .env and set your MONGO_URI and JWT_SECRET
+# Edit .env: MONGO_URI, JWT_SECRET, CLOUDINARY_* (needed for photo uploads)
 npm run dev
 ```
 
@@ -41,6 +41,7 @@ Backend runs on: `http://localhost:5000`
 ```bash
 cd frontend
 npm install
+cp .env.example .env   # points the app at your local backend
 npm start
 ```
 
@@ -54,12 +55,12 @@ Frontend runs on: `http://localhost:3000`
 borrow-app/
 ├── backend/
 │   ├── models/
-│   │   ├── User.js          # Phone + password auth
+│   │   ├── User.js          # Email + password auth
 │   │   ├── Item.js          # Borrow items
 │   │   ├── BorrowRequest.js # Request management
 │   │   └── Message.js       # Chat messages
 │   ├── routes/
-│   │   ├── auth.js          # Register/Login with phone
+│   │   ├── auth.js          # Register/Login
 │   │   ├── items.js         # CRUD + search + upload
 │   │   ├── requests.js      # Borrow request flow
 │   │   ├── users.js         # Profile management
@@ -74,8 +75,8 @@ borrow-app/
     └── src/
         ├── pages/
         │   ├── Home.jsx         # Browse + search
-        │   ├── Login.jsx        # Phone login
-        │   ├── Register.jsx     # Phone registration
+        │   ├── Login.jsx        # Email login
+        │   ├── Register.jsx     # Registration
         │   ├── ItemDetail.jsx   # Item + borrow request
         │   ├── PostItem.jsx     # List an item
         │   ├── Dashboard.jsx    # Manage items + requests
@@ -120,8 +121,8 @@ CLIENT_URL=http://localhost:3000
 ## 🛡️ API Endpoints
 
 ### Auth
-- `POST /api/auth/register` — Register with phone + password
-- `POST /api/auth/login` — Login with phone + password
+- `POST /api/auth/register` — Register with name, email, password
+- `POST /api/auth/login` — Login with email + password
 - `GET /api/auth/me` — Get current user
 
 ### Items
@@ -135,7 +136,9 @@ CLIENT_URL=http://localhost:3000
 - `POST /api/requests` — Create borrow request
 - `GET /api/requests/my` — My outgoing requests
 - `GET /api/requests/incoming` — Incoming requests
-- `PUT /api/requests/:id/status` — Approve/reject/return/cancel
+- `PUT /api/requests/:id/status` — Approve/reject/cancel
+- `PUT /api/requests/:id/request-return` — Borrower starts a return
+- `PUT /api/requests/:id/confirm-return` — Owner confirms it
 - `PUT /api/requests/:id/rate` — Rate after return
 
 ### Messages

@@ -2,21 +2,19 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const User = require('../models/User');
+const { storage } = require('../utils/cloudinary');
 const Item = require('../models/Item');
 const { protect } = require('../middleware/auth');
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, 'uploads/'),
-  filename: (req, file, cb) => cb(null, `avatar-${Date.now()}-${file.originalname}`)
-});
-const upload = multer({ storage });
+const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024 } });
 
 // Get user profile
 router.get('/:id', async (req, res) => {
   try {
-    const user = await User.findById(req.params.id).select('-password');
+    const user = await User.findById(req.params.id).select('-password -email -phone');
     if (!user) return res.status(404).json({ message: 'User not found' });
-    const items = await Item.find({ owner: req.params.id, status: 'available' });
+    const items = await Item.find({ owner: req.params.id, status: 'available' })
+      .populate('owner', 'name avatar rating');
     res.json({ user, items });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -27,8 +25,11 @@ router.get('/:id', async (req, res) => {
 router.put('/profile/update', protect, upload.single('avatar'), async (req, res) => {
   try {
     const { name, bio, neighborhood, lat, lng } = req.body;
-    const updateData = { name, bio, neighborhood };
-    if (req.file) updateData.avatar = `/uploads/${req.file.filename}`;
+    const updateData = {};
+    if (name?.trim()) updateData.name = name.trim();
+    if (bio !== undefined) updateData.bio = bio;
+    if (neighborhood !== undefined) updateData.neighborhood = neighborhood;
+    if (req.file) updateData.avatar = req.file.path;
     if (lat && lng) {
       updateData.location = { type: 'Point', coordinates: [parseFloat(lng), parseFloat(lat)] };
     }
